@@ -57,29 +57,65 @@ jobs:
           restore-keys: |
             gradle-${{ runner.os }}-
 
-      - name: Configure Gradle Maven Central mirror (avoid 429 rate limits)
+      - name: Mirror Maven Central & bypass plugins.gradle.org 429 redirect
         shell: bash
         run: |
+          MIRROR='https://maven-central.storage-download.googleapis.com/maven2/'
+
+          # Quick sanity check that mirror serves the exact artifact that got 429'd
+          curl -sfI "${MIRROR}org/jetbrains/kotlin/kotlin-gradle-plugins-bom/2.2.20/kotlin-gradle-plugins-bom-2.2.20.pom" | head -n 1
+
+          # Global Gradle init script (applies to root, subprojects, and included builds)
           mkdir -p ~/.gradle/init.d
           cat <<'EOF' > ~/.gradle/init.d/maven-mirror.gradle
           def gcsMirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
-          def mirrorAction = { repo ->
-            if (repo instanceof MavenArtifactRepository) {
-              def urlStr = repo.url.toString()
-              if (urlStr.startsWith('https://repo.maven.apache.org/maven2') ||
-                  urlStr.startsWith('https://repo1.maven.org/maven2')) {
-                repo.url = uri(gcsMirror)
+          def prependMirror = { RepositoryHandler handler ->
+            def hasMirror = handler.any { repo ->
+              repo instanceof MavenArtifactRepository && repo.url.toString().startsWith(gcsMirror)
+            }
+            if (!hasMirror) {
+              handler.addFirst(handler.maven { url = uri(gcsMirror) })
+            }
+          }
+          def rewriteRepos = { RepositoryHandler handler ->
+            prependMirror(handler)
+            handler.all { repo ->
+              if (repo instanceof MavenArtifactRepository) {
+                def urlStr = repo.url.toString()
+                if (urlStr.startsWith('https://repo.maven.apache.org/maven2') ||
+                    urlStr.startsWith('https://repo1.maven.org/maven2')) {
+                  repo.url = uri(gcsMirror)
+                }
               }
             }
           }
-          settingsEvaluated { settings ->
-            settings.pluginManagement.repositories.all(mirrorAction)
+          gradle.beforeSettings { settings ->
+            rewriteRepos(settings.pluginManagement.repositories)
           }
-          allprojects {
-            buildscript.repositories.all(mirrorAction)
-            repositories.all(mirrorAction)
+          gradle.settingsEvaluated { settings ->
+            rewriteRepos(settings.pluginManagement.repositories)
+            try {
+              rewriteRepos(settings.dependencyResolutionManagement.repositories)
+            } catch (ignored) {}
+          }
+          gradle.allprojects { proj ->
+            rewriteRepos(proj.buildscript.repositories)
+            rewriteRepos(proj.repositories)
           }
           EOF
+
+          # Also patch Flutter's included :gradle build directly so it resolves
+          # Kotlin dependencies from GCS mirror BEFORE hitting plugins.gradle.org
+          FLUTTER_GRADLE="$(dirname "$(dirname "$(which flutter)")")/packages/flutter_tools/gradle"
+          echo "Flutter gradle dir: ${FLUTTER_GRADLE}"
+          if [ -d "$FLUTTER_GRADLE" ]; then
+            for f in "$FLUTTER_GRADLE/settings.gradle.kts" "$FLUTTER_GRADLE/build.gradle.kts"; do
+              if [ -f "$f" ]; then
+                sed -i "s|gradlePluginPortal()|maven { url = uri(\"${MIRROR}\") }\n        gradlePluginPortal()|g" "$f"
+                sed -i "s|mavenCentral()|maven { url = uri(\"${MIRROR}\") }|g" "$f"
+              fi
+            done
+          fi
 
       - name: Install dependencies
         run: flutter pub get
