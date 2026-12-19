@@ -57,56 +57,14 @@ jobs:
           restore-keys: |
             gradle-${{ runner.os }}-
 
-      - name: Mirror Maven Central & bypass plugins.gradle.org 429 redirect
+      - name: Route Maven Central through Google mirror (avoid 429)
         shell: bash
         run: |
           MIRROR='https://maven-central.storage-download.googleapis.com/maven2/'
 
-          # Verify the mirror serves the Kotlin BOM that triggered 429 on Maven Central
-          curl -sfI "${MIRROR}org/jetbrains/kotlin/kotlin-gradle-plugins-bom/2.2.20/kotlin-gradle-plugins-bom-2.2.20.pom" | head -n 1
-
-          # Global Gradle Kotlin-DSL init script: preserves all existing repos (Flutter, Google,
-          # Plugin Portal) while putting GoogleMavenCentralMirror first and removing raw Maven Central.
-          mkdir -p ~/.gradle/init.d
-          cat <<'EOF' > ~/.gradle/init.d/maven-mirror.init.gradle.kts
-          val gcsMirror = "https://maven-central.storage-download.googleapis.com/maven2/"
-
-          fun injectMirrorFirst(handler: RepositoryHandler) {
-              val existing = handler.toList()
-              if (existing.any { it.name == "GoogleMavenCentralMirror" }) return
-              handler.clear()
-              handler.maven {
-                  name = "GoogleMavenCentralMirror"
-                  url = uri(gcsMirror)
-              }
-              existing.forEach { repo ->
-                  if (repo is MavenArtifactRepository) {
-                      val urlStr = repo.url.toString()
-                      if (urlStr.startsWith("https://repo.maven.apache.org/maven2") ||
-                          urlStr.startsWith("https://repo1.maven.org/maven2")) {
-                          return@forEach
-                      }
-                  }
-                  handler.add(repo)
-              }
-          }
-
-          gradle.settingsEvaluated {
-              injectMirrorFirst(pluginManagement.repositories)
-              @Suppress("UnstableApiUsage")
-              injectMirrorFirst(dependencyResolutionManagement.repositories)
-          }
-
-          gradle.allprojects {
-              injectMirrorFirst(buildscript.repositories)
-              injectMirrorFirst(repositories)
-          }
-          EOF
-
-          # Also patch Flutter's included :gradle build directly so it resolves
-          # Kotlin dependencies from GCS mirror BEFORE hitting plugins.gradle.org
+          # Patch Flutter's included :gradle build so plugin/kotlin artifacts resolve
+          # from Google's Maven Central mirror before gradlePluginPortal() redirects.
           FLUTTER_GRADLE="$(dirname "$(dirname "$(which flutter)")")/packages/flutter_tools/gradle"
-          echo "Flutter gradle dir: ${FLUTTER_GRADLE}"
           if [ -d "$FLUTTER_GRADLE" ]; then
             for f in "$FLUTTER_GRADLE/settings.gradle.kts" "$FLUTTER_GRADLE/build.gradle.kts"; do
               if [ -f "$f" ]; then
@@ -116,13 +74,44 @@ jobs:
             done
           fi
 
+          # In-place URL rewrite only (never adds/removes repositories, so it never
+          # conflicts with FAIL_ON_PROJECT_REPOS or duplicate repository names).
+          mkdir -p ~/.gradle/init.d
+          rm -f ~/.gradle/init.d/*.gradle ~/.gradle/init.d/*.gradle.kts
+          cat <<'EOF' > ~/.gradle/init.d/maven-mirror.init.gradle.kts
+          val gcsMirror = "https://maven-central.storage-download.googleapis.com/maven2/"
+
+          fun rewriteInPlace(handler: RepositoryHandler) {
+              handler.all {
+                  if (this is MavenArtifactRepository) {
+                      val u = url.toString()
+                      if (u.startsWith("https://repo.maven.apache.org/maven2") ||
+                          u.startsWith("https://repo1.maven.org/maven2")) {
+                          setUrl(gcsMirror)
+                      }
+                  }
+              }
+          }
+
+          gradle.settingsEvaluated {
+              rewriteInPlace(pluginManagement.repositories)
+              @Suppress("UnstableApiUsage")
+              rewriteInPlace(dependencyResolutionManagement.repositories)
+          }
+
+          gradle.allprojects {
+              rewriteInPlace(buildscript.repositories)
+              rewriteInPlace(repositories)
+          }
+          EOF
+
       - name: Install dependencies
         run: flutter pub get
 
       - name: Run tests
         run: flutter test
 
-      - name: Build release APK (with retry on transient network errors)
+      - name: Build release APK
         shell: bash
         run: |
           for attempt in 1 2 3; do
