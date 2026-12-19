@@ -1,0 +1,43 @@
+// CI-only Gradle init script: keeps every build off rate-limited Maven Central (HTTP 429).
+//
+// Why it is needed:
+//   Flutter's included build (flutter_tools/gradle) declares no plugin repositories, so Gradle
+//   falls back to the Gradle Plugin Portal. The portal 303-redirects every artifact that also
+//   lives on Maven Central (kotlin-stdlib, kotlin-gradle-plugins-bom, ...) to
+//   repo.maven.apache.org, which rate-limits shared GitHub runner IPs.
+//
+// How it works (safe with FAIL_ON_PROJECT_REPOS / PREFER_SETTINGS):
+//   1. beforeSettings: put Google's Maven Central mirror ahead of the Plugin Portal for plugin
+//      resolution in every build, including included builds.
+//   2. Everywhere else, only rewrite the URL of existing mavenCentral() repositories in place.
+//      No project-level repositories are ever added.
+
+def mirrorUrl = 'https://maven-central.storage-download.googleapis.com/maven2/'
+def centralPrefixes = ['https://repo.maven.apache.org/maven2', 'https://repo1.maven.org/maven2']
+
+def redirectCentral = { RepositoryHandler repos ->
+    repos.all { repo ->
+        if (repo instanceof MavenArtifactRepository &&
+                centralPrefixes.any { repo.url.toString().startsWith(it) }) {
+            repo.url = mirrorUrl
+        }
+    }
+}
+
+beforeSettings { settings ->
+    settings.pluginManagement.repositories {
+        maven {
+            name = 'CiMavenCentralMirror'
+            url = mirrorUrl
+        }
+        gradlePluginPortal()
+        google()
+    }
+    redirectCentral(settings.pluginManagement.repositories)
+    redirectCentral(settings.dependencyResolutionManagement.repositories)
+}
+
+allprojects {
+    redirectCentral(buildscript.repositories)
+    redirectCentral(repositories)
+}
