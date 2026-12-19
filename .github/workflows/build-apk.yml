@@ -62,45 +62,44 @@ jobs:
         run: |
           MIRROR='https://maven-central.storage-download.googleapis.com/maven2/'
 
-          # Quick sanity check that mirror serves the exact artifact that got 429'd
+          # Verify the mirror serves the Kotlin BOM that triggered 429 on Maven Central
           curl -sfI "${MIRROR}org/jetbrains/kotlin/kotlin-gradle-plugins-bom/2.2.20/kotlin-gradle-plugins-bom-2.2.20.pom" | head -n 1
 
-          # Global Gradle init script (applies to root, subprojects, and included builds)
+          # Global Gradle Kotlin-DSL init script: preserves all existing repos (Flutter, Google,
+          # Plugin Portal) while putting GoogleMavenCentralMirror first and removing raw Maven Central.
           mkdir -p ~/.gradle/init.d
-          cat <<'EOF' > ~/.gradle/init.d/maven-mirror.gradle
-          def gcsMirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
-          def prependMirror = { RepositoryHandler handler ->
-            def hasMirror = handler.any { repo ->
-              repo instanceof MavenArtifactRepository && repo.url.toString().startsWith(gcsMirror)
-            }
-            if (!hasMirror) {
-              handler.addFirst(handler.maven { url = uri(gcsMirror) })
-            }
-          }
-          def rewriteRepos = { RepositoryHandler handler ->
-            prependMirror(handler)
-            handler.all { repo ->
-              if (repo instanceof MavenArtifactRepository) {
-                def urlStr = repo.url.toString()
-                if (urlStr.startsWith('https://repo.maven.apache.org/maven2') ||
-                    urlStr.startsWith('https://repo1.maven.org/maven2')) {
-                  repo.url = uri(gcsMirror)
-                }
+          cat <<'EOF' > ~/.gradle/init.d/maven-mirror.init.gradle.kts
+          val gcsMirror = "https://maven-central.storage-download.googleapis.com/maven2/"
+
+          fun injectMirrorFirst(handler: RepositoryHandler) {
+              val existing = handler.toList()
+              if (existing.any { it.name == "GoogleMavenCentralMirror" }) return
+              handler.clear()
+              handler.maven {
+                  name = "GoogleMavenCentralMirror"
+                  url = uri(gcsMirror)
               }
-            }
+              existing.forEach { repo ->
+                  if (repo is MavenArtifactRepository) {
+                      val urlStr = repo.url.toString()
+                      if (urlStr.startsWith("https://repo.maven.apache.org/maven2") ||
+                          urlStr.startsWith("https://repo1.maven.org/maven2")) {
+                          return@forEach
+                      }
+                  }
+                  handler.add(repo)
+              }
           }
-          gradle.beforeSettings { settings ->
-            rewriteRepos(settings.pluginManagement.repositories)
+
+          gradle.settingsEvaluated {
+              injectMirrorFirst(pluginManagement.repositories)
+              @Suppress("UnstableApiUsage")
+              injectMirrorFirst(dependencyResolutionManagement.repositories)
           }
-          gradle.settingsEvaluated { settings ->
-            rewriteRepos(settings.pluginManagement.repositories)
-            try {
-              rewriteRepos(settings.dependencyResolutionManagement.repositories)
-            } catch (ignored) {}
-          }
-          gradle.allprojects { proj ->
-            rewriteRepos(proj.buildscript.repositories)
-            rewriteRepos(proj.repositories)
+
+          gradle.allprojects {
+              injectMirrorFirst(buildscript.repositories)
+              injectMirrorFirst(repositories)
           }
           EOF
 
@@ -111,8 +110,8 @@ jobs:
           if [ -d "$FLUTTER_GRADLE" ]; then
             for f in "$FLUTTER_GRADLE/settings.gradle.kts" "$FLUTTER_GRADLE/build.gradle.kts"; do
               if [ -f "$f" ]; then
-                sed -i "s|gradlePluginPortal()|maven { url = uri(\"${MIRROR}\") }\n        gradlePluginPortal()|g" "$f"
-                sed -i "s|mavenCentral()|maven { url = uri(\"${MIRROR}\") }|g" "$f"
+                sed -i "s|gradlePluginPortal()|maven { name = \"GoogleMavenCentralMirror\"; url = uri(\"${MIRROR}\") }\n        gradlePluginPortal()|g" "$f"
+                sed -i "s|mavenCentral()|maven { name = \"GoogleMavenCentralMirror\"; url = uri(\"${MIRROR}\") }|g" "$f"
               fi
             done
           fi
