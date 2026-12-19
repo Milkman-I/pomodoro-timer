@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "net.pomodor.anime.anime_pomodoro"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
