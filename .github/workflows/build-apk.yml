@@ -47,17 +47,64 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
+      - name: Configure Gradle Maven Central mirror (avoid 429 rate limits)
+        shell: bash
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat <<'EOF' > ~/.gradle/init.d/maven-mirror.gradle
+          def gcsMirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          def mirrorAction = { repo ->
+            if (repo instanceof MavenArtifactRepository) {
+              def urlStr = repo.url.toString()
+              if (urlStr.startsWith('https://repo.maven.apache.org/maven2') ||
+                  urlStr.startsWith('https://repo1.maven.org/maven2')) {
+                repo.url = uri(gcsMirror)
+              }
+            }
+          }
+          settingsEvaluated { settings ->
+            settings.pluginManagement.repositories.all(mirrorAction)
+          }
+          allprojects {
+            buildscript.repositories.all(mirrorAction)
+            repositories.all(mirrorAction)
+          }
+          EOF
+
       - name: Install dependencies
         run: flutter pub get
 
       - name: Run tests
         run: flutter test
 
-      - name: Build release APK
+      - name: Build release APK (with retry on transient network errors)
+        shell: bash
         run: |
-          flutter build apk --release \
-            --build-name="1.0.${{ steps.version.outputs.next_num }}" \
-            --build-number="${{ steps.version.outputs.next_num }}"
+          for attempt in 1 2 3; do
+            echo "Build attempt ${attempt}/3..."
+            if flutter build apk --release \
+              --build-name="1.0.${{ steps.version.outputs.next_num }}" \
+              --build-number="${{ steps.version.outputs.next_num }}"; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "Build failed after 3 attempts."
+              exit 1
+            fi
+            SLEEP_SEC=$((attempt * 20))
+            echo "Retrying in ${SLEEP_SEC}s..."
+            sleep "$SLEEP_SEC"
+          done
           cp build/app/outputs/flutter-apk/app-release.apk \
              "build/app/outputs/flutter-apk/cozy-pomodoro-${{ steps.version.outputs.tag }}.apk"
 
