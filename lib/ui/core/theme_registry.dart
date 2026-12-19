@@ -1,0 +1,103 @@
+import 'package:flutter/material.dart';
+
+import '../../domain/models/pomodoro_theme.dart';
+
+/// Registry of all 6 cute animated anime video themes.
+abstract final class ThemeRegistry {
+  static const List<PomodoroTheme> themes = [
+    PomodoroTheme(
+      id: 'cat_sunset',
+      name: 'Cat Sunset',
+      subtitle: 'Peach sky & sleepy breeze',
+      assetPath: 'assets/backgrounds/cat_sunset.jpg',
+      videoPath: 'assets/videos/cat_sunset.mp4',
+      accent: Color(0xFFE88D72),
+      accentSoft: Color(0xFFFFD8C4),
+      cardColor: Color(0xB8FFF3EC),
+      cardBorder: Color(0xAAFFFFFF),
+      textPrimary: Color(0xFF4A2B26),
+      textSecondary: Color(0xFF7D544C),
+      scrimColor: Color(0x1F3A1D2B),
+      isDark: false,
+    ),
+    PomodoroTheme(
+      id: 'study_cat',
+      name: 'Study Cat',
+      subtitle: 'Warm lamp & rainy window',
+      assetPath: 'assets/backgrounds/study_cat.jpg',
+      videoPath: 'assets/videos/study_cat.mp4',
+      accent: Color(0xFFF0B45A),
+      accentSoft: Color(0xFFFFE2B0),
+      cardColor: Color(0xB3192233),
+      cardBorder: Color(0x4DFFE2B0),
+      textPrimary: Color(0xFFFFF6E8),
+      textSecondary: Color(0xFFD6CBB8),
+      scrimColor: Color(0x360C1322),
+      isDark: true,
+    ),
+    PomodoroTheme(
+      id: 'night_train',
+      name: 'Night Train',
+      subtitle: 'Starry ride & warm tea',
+      assetPath: 'assets/backgrounds/night_train.jpg',
+      videoPath: 'assets/videos/night_train.mp4',
+      accent: Color(0xFF8FB4F5),
+      accentSoft: Color(0xFFCDE0FF),
+      cardColor: Color(0xB3141C30),
+      cardBorder: Color(0x4DCDE0FF),
+      textPrimary: Color(0xFFF2F6FF),
+      textSecondary: Color(0xFFC2CEE6),
+      scrimColor: Color(0x360B1020),
+      isDark: true,
+    ),
+    PomodoroTheme(
+      id: 'rainy_studio',
+      name: 'Rainy Studio',
+      subtitle: 'Cozy cabin & fireplace',
+      assetPath: 'assets/backgrounds/rainy_studio.jpg',
+      videoPath: 'assets/videos/rainy_studio.mp4',
+      accent: Color(0xFFFF8F66),
+      accentSoft: Color(0xFFFFCCB8),
+      cardColor: Color(0xB31B2E30),
+      cardBorder: Color(0x4DFFCCB8),
+      textPrimary: Color(0xFFFFF5F0),
+      textSecondary: Color(0xFFC8DBD6),
+      scrimColor: Color(0x36101F21),
+      isDark: true,
+    ),
+    PomodoroTheme(
+      id: 'golden_commute',
+      name: 'Golden Commute',
+      subtitle: 'Headphones & sunset rail',
+      assetPath: 'assets/backgrounds/golden_commute.jpg',
+      videoPath: 'assets/videos/golden_commute.mp4',
+      accent: Color(0xFFE6A245),
+      accentSoft: Color(0xFFFFE4A8),
+      cardColor: Color(0xB8212D24),
+      cardBorder: Color(0x55FFE4A8),
+      textPrimary: Color(0xFFFFF8E8),
+      textSecondary: Color(0xFFDED3B6),
+      scrimColor: Color(0x32161E14),
+      isDark: true,
+    ),
+    PomodoroTheme(
+      id: 'rooftop_sunset',
+      name: 'Rooftop Sunset',
+      subtitle: 'Coral clouds & city view',
+      assetPath: 'assets/backgrounds/rooftop_sunset.jpg',
+      videoPath: 'assets/videos/rooftop_sunset.mp4',
+      accent: Color(0xFFFF865E),
+      accentSoft: Color(0xFFFFCDB8),
+      cardColor: Color(0xB313313B),
+      cardBorder: Color(0x4DFFCDB8),
+      textPrimary: Color(0xFFFFF4EE),
+      textSecondary: Color(0xFFBFD4D9),
+      scrimColor: Color(0x320A1E26),
+      isDark: true,
+    ),
+  ];
+
+  static PomodoroTheme byId(String id) {
+    return themes.firstWhere((t) => t.id == id, orElse: () => themes.first);
+  }
+}
